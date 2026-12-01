@@ -66,6 +66,8 @@ try {
   assert.deepEqual(waiting.own.cards.cards, []);
   const watch = (await late.post(`${endpoint}/spectate`).send({}).expect(200)).body;
   assert.equal(watch.name, 'Multiplayer acceptance');
+  assert.equal(watch.maxPlayers, 3);
+  assert(watch.seats.every(seat => seat.cards.length === 0));
   assert(!JSON.stringify(watch).includes('own'));
   await request(server).post(`${endpoint}/spectate`).send({}).expect(200);
   await late.get(`${endpoint}/chat`).expect(403);
@@ -109,6 +111,9 @@ try {
   assert.equal(hostView.roundId, aliceView.roundId);
   assert.equal(hostView.deadline, aliceView.deadline);
   assert.equal(hostView.phase, 'deciding');
+  const midHandWatch = (await late.post(`${endpoint}/spectate`).send({}).expect(200)).body;
+  assert(midHandWatch.seats.some(seat => seat.hasCards));
+  assert(midHandWatch.seats.every(seat => seat.cards.length === 0));
   assert.equal(hostView.balance, 495); assert.equal(aliceView.balance, 495);
   assert.deepEqual(hostView.dealer, aliceView.dealer);
   assert.deepEqual(hostView.dealer.cards, ['QC']);
@@ -146,6 +151,8 @@ try {
   const aliceResult = (await alice.post(`${endpoint}/action`).send({ roundId, action: 'raise' }).expect(200)).body;
   const hostResult = (await host.post(`${endpoint}/state`).send({}).expect(200)).body;
   assert.equal(hostResult.phase, 'completed'); assert.equal(aliceResult.phase, 'completed');
+  const showdownWatch = (await late.post(`${endpoint}/spectate`).send({}).expect(200)).body;
+  assert.deepEqual(showdownWatch.seats.find(seat => seat.name === users[0].username).cards, hostCards);
   assert.deepEqual(hostResult.dealer.cards, dealerCards); assert.deepEqual(aliceResult.dealer.cards, dealerCards);
   assert.equal(hostResult.own.result.net, 1005); assert.equal(hostResult.balance, 1505);
   assert.equal(aliceResult.own.result.net, -15); assert.equal(aliceResult.balance, 485);

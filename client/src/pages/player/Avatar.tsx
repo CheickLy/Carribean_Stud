@@ -78,6 +78,7 @@ export default function Avatar() {
   return (
     <main className="avatar-page">
       <header className="avatar-header">
+        <button type="button" className="avatar-back-link" onClick={() => navigate("/profile")}>← Back to Profile</button>
         <p className="avatar-eyebrow">REEF ROYALE</p>
         <h1>Choose Your Avatar</h1>
         <p>Pick an avatar to use on your profile and at game tables.</p>
@@ -87,6 +88,7 @@ export default function Avatar() {
         <p>Loading avatar...</p>
       ) : (
         <>
+          <div className="avatar-layout"><div className="avatar-sidebar">
           <section className="avatar-preview" aria-live="polite">
             <span className="avatar-preview-symbol" aria-hidden="true">{selectedAvatar.startsWith("data:image/") ? <img src={selectedAvatar} alt="" /> : preview?.symbol ?? "🌊"}</span>
             <div>
@@ -94,6 +96,9 @@ export default function Avatar() {
               <h2>{preview?.label ?? "Your image"}</h2>
             </div>
           </section>
+          <button type="button" className="avatar-save" onClick={handleSave} disabled={saving || selectedAvatar === savedAvatar}>{saving ? "Saving..." : "Save Avatar"}</button>
+          {message && <p className="avatar-message" role="status">{message}</p>}
+          </div><div className="avatar-choices">
 
           <fieldset className="avatar-card">
             <legend>Available avatars</legend>
@@ -125,26 +130,8 @@ export default function Avatar() {
               ))}
             </div>
           </fieldset>
-          <label className="avatar-upload">Upload your own image <span>PNG, JPEG, or WebP · under 100 KB</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void chooseImage(event.target.files?.[0])} /></label>
-
-          {message && (
-            <p className="avatar-message" role="status">
-              {message}
-            </p>
-          )}
-
-          <div className="avatar-actions">
-            <button type="button" className="avatar-back" onClick={() => navigate("/profile")}>
-              Back to Profile
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving || selectedAvatar === savedAvatar}
-            >
-              {saving ? "Saving..." : "Save Avatar"}
-            </button>
-          </div>
+          <label className="avatar-upload" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void chooseImage(event.dataTransfer.files[0]); }}><strong>↑ Upload your own image</strong><span>Drop an image here or click to choose one</span><small>PNG, JPEG, WebP · Max 100 KB</small><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void chooseImage(event.target.files?.[0])} /></label>
+          </div></div>
         </>
       )}
     </main>

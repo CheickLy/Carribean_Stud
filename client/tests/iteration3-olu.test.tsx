@@ -43,7 +43,7 @@ describe('Iteration 3 player screens', () => {
       : { page: 1, total: 1, pages: 1, hands: [hand], sessions: [{ id: 7, table: 'Palm Table' }] } }));
     vi.stubGlobal('fetch', fetchMock);
     render(<MemoryRouter><PlayerRecord title="Game History" /></MemoryRouter>);
-    await userEvent.click(await screen.findByRole('button', { name: 'Session 7' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Session #7' }));
     expect(await screen.findByRole('heading', { name: 'Session 7' })).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => url.includes('sessionId=7'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: /All hands/ }));
@@ -71,7 +71,8 @@ describe('Iteration 3 player screens', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ name: 'Palm Table', isPrivate: false, roundNumber: 2, phase: 'deciding', deadline: null, dealer: ['AC'], seats: [{ name: 'Olu', bot: false, status: 'raised', ante: 5, net: null }] }) })));
     render(<MemoryRouter initialEntries={['/lobbies/7/spectate']}><Routes><Route path="/lobbies/:lobbyId/spectate" element={<SpectateTable />} /></Routes></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: 'Palm Table' })).toBeTruthy();
-    expect(screen.getByLabelText('Dealer cards').textContent).toContain('AC');
+    expect(within(screen.getByLabelText('Dealer cards')).getByLabelText('A ♣')).toBeTruthy();
+    expect(screen.getByText('Players Deciding')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /ante|raise|fold/i })).toBeNull();
     expect(screen.queryByText('Cards unavailable')).toBeNull();
   });
@@ -79,7 +80,20 @@ describe('Iteration 3 player screens', () => {
   it('does not show a countdown after a hand is complete', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ name: 'Palm Table', roundNumber: 2, phase: 'completed', deadline: Date.now() - 1000, dealer: ['AC'], seats: [] }) })));
     render(<MemoryRouter initialEntries={['/lobbies/7/spectate']}><Routes><Route path="/lobbies/:lobbyId/spectate" element={<SpectateTable />} /></Routes></MemoryRouter>);
-    expect(await screen.findByRole('heading', { name: 'Hand complete' })).toBeTruthy();
-    expect(screen.queryByText(/left|time up/i)).toBeNull();
+    expect(await screen.findByText('Waiting for next hand')).toBeTruthy();
+    expect(screen.queryByText(/Time up/i)).toBeNull();
+  });
+
+  it('keeps player cards face down until the completed hand', async () => {
+    const view = { name: 'Palm Table', maxPlayers: 2, roundNumber: 2, phase: 'deciding', deadline: null, dealer: ['AC'], seats: [{ name: 'Olu', bot: false, status: 'raise', ante: 10, net: null, hasCards: true, cards: [] as string[] }] };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => view })));
+    const { unmount } = render(<MemoryRouter initialEntries={['/lobbies/7/spectate']}><Routes><Route path="/lobbies/:lobbyId/spectate" element={<SpectateTable />} /></Routes></MemoryRouter>);
+    expect(await screen.findByLabelText('Olu hidden cards')).toBeTruthy();
+    expect(screen.queryByLabelText('K ♥')).toBeNull();
+    view.phase = 'completed';
+    view.seats[0].cards = ['KH'];
+    unmount();
+    render(<MemoryRouter initialEntries={['/lobbies/7/spectate']}><Routes><Route path="/lobbies/:lobbyId/spectate" element={<SpectateTable />} /></Routes></MemoryRouter>);
+    expect(within(await screen.findByLabelText('Olu cards')).getByLabelText('K ♥')).toBeTruthy();
   });
 });

@@ -184,11 +184,12 @@ export async function spectateTable(lobbyId: number, userId: number | null, pass
   const table = stored?.state;
   const round = table?.round;
   const complete = round?.phase === 'completed';
-  return { name: lobby.name, isPrivate: lobby.isPrivate, roundNumber: round?.number ?? 0, phase: round?.phase ?? 'waiting', deadline: round?.deadline ?? null,
+  return { name: lobby.name, isPrivate: lobby.isPrivate, maxPlayers: lobby.maxPlayers, roundNumber: round?.number ?? 0, phase: round?.phase ?? 'waiting', deadline: round?.deadline ?? null,
     dealer: round && round.phase !== 'betting' ? complete ? round.dealer : [round.dealer[0]] : [],
     seats: (table?.seats ?? []).map(seat => { const player = round?.players.find(player => player.id === seat.id); return {
       name: seat.name, bot: seat.bot, status: player?.timedOut ? 'timed out' : player?.action ?? (player?.ante ? 'betting' : 'waiting'),
       ante: player?.ante ? money(player.ante) : 0, net: complete && player?.result ? money(player.result.net) : null,
+      hasCards: Boolean(player?.cards.length), cards: complete ? player?.cards ?? [] : [],
     }; }),
   };
 }
