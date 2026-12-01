@@ -99,7 +99,7 @@ describe('shared table screen', () => {
     api.syncTable.mockResolvedValueOnce(base).mockReturnValueOnce(new Promise<SharedTable>(resolve => { finish = resolve; }));
     show(); await screen.findByRole('button', { name: 'Place ante' });
     fireEvent(window, new Event('online'));
-    await userEvent.click(screen.getByRole('link', { name: '← Leave table' }));
+    await userEvent.click(screen.getByRole('link', { name: '← Back to tables' }));
     expect(api.leaveTable).not.toHaveBeenCalled();
     await act(async () => finish(base));
     expect(await screen.findByRole('heading', { name: 'Tables' })).toBeTruthy();
@@ -130,6 +130,7 @@ describe('shared table screen', () => {
     expect(link.getAttribute('href')).toBe('/tutorial');
     await userEvent.click(link);
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('lose your 5 chip ante'));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('return to your account once'));
     expect(api.leaveTable).not.toHaveBeenCalled();
   });
   it('combines the quieter card screen with shared controls and no empty placeholder seats', async () => {
@@ -240,7 +241,8 @@ describe('shared table screen', () => {
     expect(details.hasAttribute('open')).toBe(false);
     await userEvent.click(screen.getByText('Details'));
     expect(details.hasAttribute('open')).toBe(true);
-    expect(screen.getByText('Next hand starts automatically')).toBeTruthy();
+    expect(screen.getByRole('timer', { name: /Next hand in \d+ seconds/ })).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Time until the next hand' })).toBeTruthy();
     expect(within(details).getByText('Payout returned')).toBeTruthy();
     expect(within(details).getByText('20 chips')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'History' }));
@@ -254,11 +256,11 @@ describe('shared table screen', () => {
     expect(screen.queryByRole('button', { name: 'Fold' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Place ante' })).toBeNull();
   });
-  it('confirms leaving and waits for the server fold before going to the lobby', async () => {
+  it('confirms leaving and waits for the server fold before returning to the table list', async () => {
     api.syncTable.mockResolvedValue(deciding);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     show(); await screen.findByRole('button', { name: 'Fold' });
-    await userEvent.click(screen.getByRole('link', { name: '← Leave table' }));
+    await userEvent.click(screen.getByRole('link', { name: '← Back to tables' }));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('lose your 5 chip ante'));
     expect(api.leaveTable).toHaveBeenCalledWith('7', 42);
     expect(await screen.findByRole('heading', { name: 'Tables' })).toBeTruthy();
@@ -267,7 +269,7 @@ describe('shared table screen', () => {
     api.syncTable.mockResolvedValue({ ...deciding, own: { ...deciding.own, action: 'raise' } });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     show(); await screen.findByText('Decision locked. Waiting for the other players.');
-    await userEvent.click(screen.getByRole('link', { name: '← Leave table' }));
+    await userEvent.click(screen.getByRole('link', { name: '← Back to tables' }));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('will not cancel it'));
     expect(api.leaveTable).not.toHaveBeenCalled();
   });

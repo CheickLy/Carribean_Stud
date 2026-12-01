@@ -5,10 +5,11 @@ import HandGuide from '../components/HandGuide';
 import useTablePreferences from '../components/useTablePreferences';
 import TableAppearance from '../components/TableAppearance';
 import TableChat from '../components/TableChat';
-import { removeBot, transferHost, addBot, decide, leaveTable, loadHistory, placeAnte, syncTable, TableRequestError, type SavedHand, type SharedTable } from '../services/sharedGame';
+import { removeBot, transferHost, addBot, decide, leaveTable, loadHistory, placeAnte, syncTable, TableRequestError, type SavedHand, type SharedTable, type TableCashOut } from '../services/sharedGame';
 import '../styles/Gameplay.css';
 import '../styles/SharedGameplay.css';
 
+const RESULT_PAUSE_MS = 5000;
 const format = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 const net = (value: number) => `${value > 0 ? '+' : ''}${format(value)} chips`;
 const positions = ['upper-left', 'lower-left', 'opposite', 'lower-right', 'upper-right'];
@@ -20,7 +21,7 @@ export default function SharedGameplay() {
   const [ante, setAnte] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const pollRequest = useRef<Promise<SharedTable> | null>(null);
+  const pollRequest = useRef<Promise<SharedTable | TableCashOut> | null>(null);
   const leaving = useRef(false);
   const mounted = useRef(true);
   const [error, setError] = useState('');
@@ -44,7 +45,8 @@ export default function SharedGameplay() {
   const botRequest = useRef<string | null>(null);
   const [botNotice, setBotNotice] = useState('');
   useEffect(() => setBotNotice(''), [table?.roundId]);
-  function receive(next: SharedTable) {
+  function receive(next: SharedTable | TableCashOut) {
+    if ('cashedOut' in next) return;
     const nextSignature = `${next.roundId}:${next.phase}`;
     if (signature.current && signature.current !== nextSignature) {
       if (next.phase === 'deciding') playSound('deal');
@@ -65,9 +67,9 @@ export default function SharedGameplay() {
   useEffect(() => {
     mounted.current = true;
     let active = true;
-    async function refresh() {
+    async function refresh(buyIn = false) {
       if (!active || pending.current || leaving.current || pollRequest.current) return;
-      const request = syncTable(lobbyId);
+      const request = syncTable(lobbyId, buyIn);
       pollRequest.current = request;
       try {
         const next = await request;
@@ -76,17 +78,20 @@ export default function SharedGameplay() {
         if (active) { disconnected.current = true; setConnected(false); setError(cause instanceof Error ? cause.message : 'Unable to load the table.'); }
       } finally { if (pollRequest.current === request) pollRequest.current = null; }
     }
-    void refresh();
-    const poll = window.setInterval(() => void refresh(), 2000);
+    void refresh(true);
+    const poll = window.setInterval(() => void refresh(false), 2000);
     const ticker = window.setInterval(() => setClock(Date.now()), 250);
     const offline = () => { disconnected.current = true; setConnected(false); setRecoveryNotice(''); };
     const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
     window.addEventListener('offline', offline);
     document.addEventListener('visibilitychange', visible);
-    window.addEventListener('online', refresh);
-    return () => { active = false; mounted.current = false; window.clearInterval(poll); window.clearInterval(ticker); window.removeEventListener('online', refresh); window.removeEventListener('offline', offline); document.removeEventListener('visibilitychange', visible); };
+    const online = () => void refresh();
+    window.addEventListener('online', online);
+    return () => { active = false; mounted.current = false; window.clearInterval(poll); window.clearInterval(ticker); window.removeEventListener('online', online); window.removeEventListener('offline', offline); document.removeEventListener('visibilitychange', visible); };
   }, [lobbyId]);
-  const seconds = table?.deadline ? Math.max(0, Math.ceil((table.deadline - clock - clockOffset.current) / 1000)) : null;
+  const remainingMs = table?.deadline != null ? Math.max(0, table.deadline - clock - clockOffset.current) : null;
+  const seconds = remainingMs == null ? null : Math.ceil(remainingMs / 1000);
+  const nextHandProgress = table?.phase === 'completed' && remainingMs != null ? Math.min(1, Math.max(0, 1 - remainingMs / RESULT_PAUSE_MS)) : 0;
   const self = table?.seats.find(seat => seat.isYou);
   const hasHand = Boolean(table?.own.ante && table.phase !== 'completed');
   const isBetting = table?.phase === 'betting' && self?.status === 'betting';
@@ -109,7 +114,7 @@ export default function SharedGameplay() {
         ? 'Your raise is already locked. Leaving will not cancel it. Your result will be saved when the hand finishes.'
         : state.own.action === 'fold' ? 'Your hand is already folded. Your result will be saved when the hand finishes.'
         : `Leaving will fold your hand and lose your ${format(state.own.ante)} chip ante. No raise will be placed.`;
-      if (!window.confirm(`Leave table?\n\n${warning}\n\nChoose Cancel to stay.`)) { blocked.reset(); return; }
+      if (!window.confirm(`Leave table?\n\n${warning}\n\nThe chips you still have return to your account once. Reconnecting will not add them again.\n\nChoose Cancel to stay.`)) { blocked.reset(); return; }
     }
     leaving.current = true;
     pending.current = true;
@@ -129,7 +134,7 @@ export default function SharedGameplay() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasHand, busy]);
-  async function action(operation: () => Promise<SharedTable>) {
+  async function action(operation: () => Promise<SharedTable | TableCashOut>) {
     if (pending.current || leaving.current) return;
     pending.current = true;
     setBusy(true);
@@ -159,10 +164,37 @@ export default function SharedGameplay() {
     return () => { active = false; };
   }, [historyOpen, lobbyId, table?.roundId, table?.phase]);
   function closeGuide() { setGuideOpen(false); setGuideExpanded(false); guideButton.current?.focus(); }
+  function toggleOptions() {
+    setHistoryOpen(false);
+    setChatOpen(false);
+    setGuideOpen(false);
+    setGuideExpanded(false);
+    setOptionsOpen(value => !value);
+  }
+  function toggleHistory() {
+    setOptionsOpen(false);
+    setChatOpen(false);
+    setGuideOpen(false);
+    setGuideExpanded(false);
+    setHistoryOpen(value => !value);
+  }
+  useEffect(() => {
+    if (!optionsOpen && !historyOpen && !chatOpen) return;
+    function handleKey(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOptionsOpen(false);
+      setHistoryOpen(false);
+      setChatOpen(false);
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [optionsOpen, historyOpen, chatOpen]);
   const ownResult = table?.own.result;
   const humanCount = table?.seats.filter(seat => !seat.bot).length ?? 0;
   const botCount = table?.seats.filter(seat => seat.bot).length ?? 0;
   const others = table?.seats.filter(seat => !seat.isYou).sort((left, right) => Number(right.inRound) - Number(left.inRound) || left.seatNumber - right.seatNumber) ?? [];
+  const botNote = !table ? 'Loading table controls…' : !table.botsEnabled ? 'Bots are disabled for this lobby.' : !table.isHost ? 'Only the host can add bots.' : table.canAddBot ? '' : 'All seats are reserved. No room for another bot.';
   const resultText = !table ? 'Loading shared table…' : table.phase === 'waiting' ? 'Waiting for a connected player with enough chips for the minimum ante and raise.'
     : table.phase === 'completed' ? ownResult ? `${ownResult.message.startsWith('Dealer does not qualify.') ? 'Dealer doesn’t qualify' : ownResult.message.replace(/[.!]$/, '')} · ${net(ownResult.net)}` : 'Hand finished. You will join the next hand.'
     : self?.status === 'out of chips' ? `You need ${format(table.minBet * 3)} table chips to cover the minimum ante and raise.`
@@ -171,40 +203,17 @@ export default function SharedGameplay() {
     : table.own.action ? 'Decision locked. Waiting for the other players.' : 'Raise twice your ante or fold before time runs out.';
   return <main data-theme={preferences.theme} className={`gameplay shared-gameplay${guideOpen ? ' gameplay-guide-open' : ''}${guideExpanded ? ' gameplay-guide-expanded' : ''}${preferences.reducedMotion ? ' gameplay-reduced-motion' : ''}${preferences.fastDeal ? ' gameplay-fast-deal' : ''}`}>
     <div className="gameplay-fit"><div className="gameplay-board">
-      <Link className="gameplay-lobbies" to="/lobbies">← Leave table</Link>
+      <Link className="gameplay-lobbies" to="/lobbies">← Back to tables</Link>
       <div className="gameplay-table-identity"><h1 title={table?.name}>{table?.name ?? 'Your table'}</h1><small>{table ? `${format(table.minBet)}–${format(table.maxBet)} chip ante · Starting chips ${format(table.startingChips)}` : 'Connecting…'}</small>
       {table && <p className="shared-round-clock" role="timer" aria-label="Round timer">Hand {table.roundNumber} · {table.phase === 'betting' ? 'Place antes' : table.phase === 'deciding' ? 'Decide' : table.phase === 'completed' ? 'Next hand' : 'Waiting'}{seconds !== null ? ` · ${seconds}s` : ''}</p>}
       {table && <details className="shared-roster"><summary>{humanCount} {humanCount === 1 ? 'player' : 'players'} · {botCount} {botCount === 1 ? 'bot' : 'bots'}</summary><ul aria-label="Table roster">{table.seats.map(seat => <li key={seat.id}><strong>Seat {seat.seatNumber} · {seat.name}{seat.isYou ? ' (You)' : seat.bot ? ' (Bot)' : ''}{seat.isHost ? ' · Host' : ''}</strong><span>{seat.online ? seat.status : `Disconnected · ${seat.status}`} · {format(seat.balance)} chips</span></li>)}</ul></details>}
       </div>
       <div className="gameplay-tools">
-        <button className="gameplay-settings-button" aria-expanded={optionsOpen} aria-controls="table-options" onClick={() => setOptionsOpen(value => !value)}>Options</button>
-        <button className="gameplay-settings-button" aria-expanded={historyOpen} aria-controls="table-history" onClick={() => setHistoryOpen(value => !value)}>History</button>
-        <button className="gameplay-settings-button" aria-expanded={chatOpen} aria-controls="table-chat" onClick={() => setChatOpen(value => !value)}>Chat</button>
-        <button ref={guideButton} className="gameplay-guide-button" aria-expanded={guideOpen} aria-controls="hand-guide" onClick={() => guideOpen ? closeGuide() : setGuideOpen(true)}>Rules &amp; hands</button>
+        <button className="gameplay-settings-button" aria-expanded={optionsOpen} aria-controls="table-options" onClick={toggleOptions}>Options</button>
+        <button className="gameplay-settings-button" aria-expanded={historyOpen} aria-controls="table-history" onClick={toggleHistory}>History</button>
+        <button className="gameplay-settings-button" aria-expanded={chatOpen} aria-controls="table-chat" onClick={() => { setOptionsOpen(false); setHistoryOpen(false); setChatOpen(value => !value); }}>Chat</button>
+        <button ref={guideButton} className="gameplay-guide-button" aria-expanded={guideOpen} aria-controls="hand-guide" onClick={() => { if (guideOpen) closeGuide(); else { setOptionsOpen(false); setHistoryOpen(false); setChatOpen(false); setGuideOpen(true); } }}>Rules &amp; hands</button>
       </div>
-      {chatOpen && <TableChat lobbyId={lobbyId} connected={connected} onClose={() => setChatOpen(false)} />}
-      {optionsOpen && <section className="gameplay-preferences" id="table-options" aria-label="Table options"><header><strong>Table options</strong><button aria-label="Close table options" onClick={() => setOptionsOpen(false)}>×</button></header>
-        <div className="shared-invite"><button type="button" onClick={() => {
-          const url = new URL(`/lobbies/${encodeURIComponent(lobbyId)}`, window.location.origin).href;
-          if (!navigator.clipboard?.writeText) { setInviteNotice('Copy the lobby link below.'); return; }
-          void navigator.clipboard.writeText(url).then(() => setInviteNotice('Invite link copied. Share it with another player.'), () => setInviteNotice('Copy the lobby link below.'));
-        }}>Copy invite link</button><label>Lobby invite link<input readOnly value={new URL(`/lobbies/${encodeURIComponent(lobbyId)}`, window.location.origin).href} onFocus={event => event.target.select()} /></label>{inviteNotice && <p role="status">{inviteNotice}</p>}<p>Players need access to this server. Private lobbies still require their password.</p></div>
-        <TableAppearance theme={preferences.theme} onChange={theme => setPreferences(value => ({ ...value, theme }))} />
-        <label><input type="checkbox" checked={preferences.sound} onChange={event => { prepareSound(true); setPreferences(value => ({ ...value, sound: event.target.checked })); }} />Sound effects</label>
-        <label><input type="checkbox" checked={preferences.reducedMotion} onChange={event => setPreferences(value => ({ ...value, reducedMotion: event.target.checked }))} />Reduce motion</label>
-        <label><input type="checkbox" checked={preferences.fastDeal} onChange={event => setPreferences(value => ({ ...value, fastDeal: event.target.checked }))} />Faster dealing</label><p>Saved on this device. System reduced motion is respected.</p>
-        <div className="shared-bot-options"><strong>Players &amp; bots</strong><p>{!table ? 'Loading table controls…' : !table.botsEnabled ? 'Bots are disabled for this lobby.' : !table.isHost ? 'Only the host can add bots.' : table.canAddBot ? 'Add one bot to an open seat. It joins the next hand.' : 'All seats are reserved. No room for another bot.'}</p>
-          {table?.botsEnabled && table.isHost && <button type="button" disabled={!table.canAddBot || busy || !connected} onClick={() => {
-            botRequest.current ??= crypto.randomUUID();
-            void action(() => addBot(lobbyId, botRequest.current!).then(next => { botRequest.current = null; setBotNotice('Bot added. It will join the next hand.'); return next; }));
-          }}>{busy ? 'Adding…' : 'Add bot'}</button>}
-          {table?.isHost && <ul className="shared-host-controls" aria-label="Host controls">{table.seats.filter(seat => seat.bot || (!seat.isYou && seat.online && seat.status !== 'sitting out')).map(seat => <li key={seat.id}><span>{seat.name}</span><button type="button" disabled={busy || !connected || seat.removalPending} onClick={() => {
-            if (seat.bot) void action(() => removeBot(lobbyId, seat.id).then(next => { setBotNotice('Bot removal saved. Any current hand will finish before its seat is freed.'); return next; }));
-            else if (window.confirm(`Make ${seat.name} the host? You will hand over the host controls.`)) void action(() => transferHost(lobbyId, seat.id).then(next => { setBotNotice(`Hosting transferred to ${seat.name}.`); return next; }));
-          }} aria-label={seat.bot ? `Remove ${seat.name}` : `Make ${seat.name} host`}>{seat.removalPending ? 'Leaving after hand' : seat.bot ? 'Remove bot' : 'Make host'}</button></li>)}</ul>}
-          <p>Hosting passes to another connected player when the host leaves or stays disconnected for 15 seconds.</p>
-          {botNotice && <p role="status">{botNotice}</p>}
-        </div><div className="shared-bot-options"><Link to="/tutorial" state={{ lobbyId }}>How to play →</Link><p>Play a guided practice hand. Leaving an active hand still requires confirmation.</p></div></section>}
       <p className="gameplay-wordmark">Reef Royale</p><p className="gameplay-table-caption">CARIBBEAN STUD · SHARED TABLE</p>
       {!connected && <p className="gameplay-connection gameplay-connection-reconnecting" role="status">Reconnecting… The server timer continues; an undecided hand folds at the deadline.</p>}
       {connected && recoveryNotice && <p className="gameplay-connection gameplay-connection-restored" role="status">{recoveryNotice}</p>}
@@ -239,11 +248,46 @@ export default function SharedGameplay() {
       <div className="gameplay-bets" aria-label="Bet controls">
         {isBetting && <><div className="gameplay-ante-presets" role="group" aria-label="Quick ante">{[...new Set([table!.minBet, 5, 10, 25, 50].filter(value => value >= table!.minBet && value <= table!.maxBet))].sort((a, b) => a - b).map(value => <button key={value} aria-label={`Set ante to ${value} chips`} aria-pressed={ante === value} disabled={busy || value * 3 > table!.balance} onClick={() => setAnte(value)}>{format(value)}</button>)}</div><label>Ante <input aria-label="Ante chips" type="number" step="0.01" min={table!.minBet} max={table!.maxBet} value={ante ?? ''} onChange={event => setAnte(Number(event.target.value))} /></label><button disabled={busy || !connected || !ante || ante < table!.minBet || ante > table!.maxBet || Math.round(ante * 100) * 3 > Math.round(table!.balance * 100) || seconds === 0} onClick={() => void action(() => placeAnte(lobbyId, table!.roundId!, ante!))}>Place ante</button></>}
         {!!isDeciding && <><button disabled={busy || !connected || seconds === 0} onClick={() => void action(() => decide(lobbyId, table!.roundId!, 'fold'))}>Fold</button><button className="gameplay-raise" disabled={busy || !connected || seconds === 0} onClick={() => void action(() => decide(lobbyId, table!.roundId!, 'raise'))}>Raise · {format(table!.own.ante * 2)} chips</button></>}
-        {!isBetting && !isDeciding && <span className="shared-waiting">{self?.status === 'waiting for next hand' || self?.inRound === false ? 'You’re seated—joining the next hand.' : table?.phase === 'completed' ? 'Next hand starts automatically' : 'Waiting for the table'}</span>}
+        {!isBetting && !isDeciding && (table?.phase === 'completed' && seconds !== null && seconds > 0 ? <div className="shared-next-hand" role="timer" aria-label={`Next hand in ${seconds} seconds`}><p>Next hand in {seconds}s</p><div className="shared-next-hand-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(nextHandProgress * 100)} aria-label="Time until the next hand"><span style={{ transform: `scaleX(${nextHandProgress})` }} /></div></div> : <span className="shared-waiting">{table && table.balance < table.minBet * 3 ? `You need ${format(table.minBet * 3)} chips for the next hand.` : self?.status === 'waiting for next hand' || self?.inRound === false ? 'You’re seated—joining the next hand.' : table?.phase === 'completed' ? 'Waiting for the next hand.' : 'Waiting for the table'}</span>)}
       </div>
       <p className="gameplay-ante-help">{isBetting ? 'Keep 3× your ante available for the ante and raise. Antes lock when placed.' : 'The server controls the clock. Missed betting sits out; an unanswered decision folds automatically.'}</p>
     </div></div>
     <HandGuide currentRank={table?.own.cards.rank} open={guideOpen} onClose={closeGuide} expanded={guideExpanded} onToggleExpanded={() => setGuideExpanded(value => !value)} />
-    {historyOpen && <aside className="shared-history" id="table-history" aria-label="Your hand history"><header><h2>Your hand history</h2><button aria-label="Close hand history" onClick={() => setHistoryOpen(false)}>×</button></header><p>Your last 20 saved hands at this table. Other players’ cards stay private.</p>{historyBusy && <p role="status">Loading hands…</p>}{historyError && <p role="alert">{historyError}</p>}{!historyBusy && !historyError && history.length === 0 && <p>No completed hands yet.</p>}<ol>{history.map(hand => <li key={hand.handId}><strong>Hand {hand.roundId} · {net(hand.net)}</strong><small>{hand.message}</small><span>Your cards: {hand.playerCards.join(' ')}</span><span>Dealer: {hand.dealerCards.join(' ')}</span><small>Ante {format(hand.ante)} · Raise {format(hand.raise)} · Returned {format(hand.returned)}</small></li>)}</ol></aside>}
+    {chatOpen && <TableChat lobbyId={lobbyId} connected={connected} onClose={() => setChatOpen(false)} />}
+    {optionsOpen && <section className="table-sheet gameplay-preferences" id="table-options" aria-labelledby="table-options-title">
+      <header className="table-sheet-header"><div><h2 id="table-options-title">Table options</h2><span>On this device</span></div><button type="button" aria-label="Close table options" onClick={() => setOptionsOpen(false)}>×</button></header>
+      <div className="table-sheet-body">
+        <div className="shared-invite"><button type="button" onClick={() => {
+          const url = new URL(`/lobbies/${encodeURIComponent(lobbyId)}`, window.location.origin).href;
+          if (!navigator.clipboard?.writeText) { setInviteNotice('Copy the lobby link below.'); return; }
+          void navigator.clipboard.writeText(url).then(() => setInviteNotice('Invite link copied. Share it with another player.'), () => setInviteNotice('Copy the lobby link below.'));
+        }}>Copy invite link</button>{inviteNotice === 'Copy the lobby link below.' && <label>Lobby invite link<input readOnly value={new URL(`/lobbies/${encodeURIComponent(lobbyId)}`, window.location.origin).href} onFocus={event => event.target.select()} /></label>}{inviteNotice && <p role="status">{inviteNotice}</p>}</div>
+        <TableAppearance theme={preferences.theme} onChange={theme => setPreferences(value => ({ ...value, theme }))} />
+        <label><input type="checkbox" checked={preferences.sound} onChange={event => { prepareSound(true); setPreferences(value => ({ ...value, sound: event.target.checked })); }} />Sound effects</label>
+        <label><input type="checkbox" checked={preferences.reducedMotion} onChange={event => setPreferences(value => ({ ...value, reducedMotion: event.target.checked }))} />Reduce motion</label>
+        <label><input type="checkbox" checked={preferences.fastDeal} onChange={event => setPreferences(value => ({ ...value, fastDeal: event.target.checked }))} />Faster dealing</label>
+        <div className="shared-bot-options"><strong>Players &amp; bots</strong>{botNote && <p>{botNote}</p>}
+          {table?.botsEnabled && table.isHost && <button type="button" disabled={!table.canAddBot || busy || !connected} onClick={() => {
+            botRequest.current ??= crypto.randomUUID();
+            void action(() => addBot(lobbyId, botRequest.current!).then(next => { botRequest.current = null; setBotNotice('Bot added. It will join the next hand.'); return next; }));
+          }}>{busy ? 'Adding…' : 'Add bot'}</button>}
+          {table?.isHost && <ul className="shared-host-controls" aria-label="Host controls">{table.seats.filter(seat => seat.bot || (!seat.isYou && seat.online && seat.status !== 'sitting out')).map(seat => <li key={seat.id}><span>{seat.name}</span><button type="button" disabled={busy || !connected || seat.removalPending} onClick={() => {
+            if (seat.bot) void action(() => removeBot(lobbyId, seat.id).then(next => { setBotNotice('Bot removal saved. Any current hand will finish before its seat is freed.'); return next; }));
+            else if (window.confirm(`Make ${seat.name} the host? You will hand over the host controls.`)) void action(() => transferHost(lobbyId, seat.id).then(next => { setBotNotice(`Hosting transferred to ${seat.name}.`); return next; }));
+          }} aria-label={seat.bot ? `Remove ${seat.name}` : `Make ${seat.name} host`}>{seat.removalPending ? 'Leaving after hand' : seat.bot ? 'Remove bot' : 'Make host'}</button></li>)}</ul>}
+          {botNotice && <p role="status">{botNotice}</p>}
+        </div>
+        <div className="shared-bot-options"><Link to="/tutorial" state={{ lobbyId }}>How to play →</Link></div>
+      </div>
+    </section>}
+    {historyOpen && <aside className="table-sheet shared-history" id="table-history" aria-labelledby="table-history-title">
+      <header className="table-sheet-header"><div><h2 id="table-history-title">History</h2><span>Your hands only</span></div><button type="button" aria-label="Close hand history" onClick={() => setHistoryOpen(false)}>×</button></header>
+      <div className="table-sheet-body">
+        {historyBusy && <p role="status">Loading…</p>}
+        {historyError && <p role="alert">{historyError}</p>}
+        {!historyBusy && !historyError && history.length === 0 && <p>No hands yet.</p>}
+        <ol>{history.map(hand => <li key={hand.handId}><strong>Hand {hand.roundId} · {net(hand.net)}</strong><small>{hand.message}</small><span>You {hand.playerCards.join(' ')}</span><span>Dealer {hand.dealerCards.join(' ')}</span></li>)}</ol>
+      </div>
+    </aside>}
   </main>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { getFriends, type Friend } from "../services/friends";
 import { sendLobbyInvitation } from "../services/invitations";
 import "../styles/LobbyRoom.css";
@@ -15,6 +15,7 @@ type Room = {
 export default function LobbyRoom() {
   const { lobbyId } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const [room, setRoom] = useState<Room | null>(null);
   const [error, setError] = useState("");
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -35,6 +36,7 @@ export default function LobbyRoom() {
           credentials: "include", signal: controller.signal,
         });
         const data = await readJson(response);
+        if (response.status === 404) { navigate("/lobbies", { replace: true }); return; }
         if (!response.ok) throw new Error(data.error || "Unable to load your table.");
         setRoom(data);
         setError("");
@@ -45,7 +47,7 @@ export default function LobbyRoom() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [lobbyId]);
+  }, [lobbyId, navigate]);
 
   async function openInvites() {
     dialog.current?.showModal();
@@ -90,7 +92,7 @@ export default function LobbyRoom() {
         </section>
         <aside className="room-card room-settings"><span className="room-eyebrow">THE GAME PLAN</span><h2>Table settings</h2>
           <dl><div><dt>Starting chips</dt><dd>{Number(room.startingMoney).toLocaleString()}</dd></div><div><dt>Bet range</dt><dd>{Number(room.minBet).toLocaleString()}–{Number(room.maxBet).toLocaleString()} chips</dd></div><div><dt>Available seats</dt><dd>{room.seatsAvailable}</dd></div><div><dt>Bots</dt><dd>{room.botsEnabled ? "Allowed" : "Off"}</dd></div></dl>
-          <Link className="room-primary room-start room-preview-link" to={`/lobbies/${lobbyId}/game`} state={{ tableName: room.name }}>Join table →</Link><p className="room-note">Play shared rounds against one dealer. Your table chips start at the lobby’s starting amount and stay separate from your account balance. Antes and decisions use a shared timer.</p>
+          <Link className="room-primary room-start room-preview-link" to={`/lobbies/${lobbyId}/game`} state={{ tableName: room.name }}>Join table →</Link><p className="room-note">Play shared rounds against one dealer. Opening the table spends the lobby’s starting amount from your account. Leaving returns the chips you still have, once. Antes and decisions use a shared timer.</p>
         </aside>
       </div>
     </>}

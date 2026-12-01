@@ -27,7 +27,7 @@ sharedGameRouter.all('/:lobbyId/game/:operation', async (req, res, next) => {
   try {
     if (operation === 'chat') {
       const table = await sharedTable(lobbyId, userId);
-      const seat = table?.seats.find(seat => seat.isYou);
+      const seat = table && !('cashedOut' in table) ? table.seats.find(seat => seat.isYou) : undefined;
       if (!seat || !seat.online) throw new GameError(403, 'Reconnect to your seat before using table chat.');
       if (req.method === 'POST') {
         const body = req.body?.message;
@@ -44,7 +44,7 @@ sharedGameRouter.all('/:lobbyId/game/:operation', async (req, res, next) => {
     if (req.method !== 'POST') { res.status(405).json({ error: 'Use POST for table actions.' }); return; }
     const { roundId, ante, action, requestId, seatId } = req.body ?? {};
     let command: TableCommand;
-    if (operation === 'state') command = { kind: 'heartbeat' };
+    if (operation === 'state') command = { kind: 'heartbeat', buyIn: req.body?.buyIn === true };
     else if (operation === 'bots') {
       if (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId)) throw new GameError(400, 'A valid bot request ID is required.');
       command = { kind: 'add-bot', requestId };
